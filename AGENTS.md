@@ -464,6 +464,22 @@ and playback. Streaming is cancelled with `VoiceAssistantRequest(start=false)`
 after 20 seconds without a stop event; the response and thinking waits have
 their own shorter timeouts so a wedged client cannot keep the trigger disabled.
 
+`INTENT_END` carries `continue_conversation`, which havpe-server sends as "1"
+when the reply is a question and its audio will play, and "0" otherwise. Only
+"1" counts; a missing value or anything else is false. When the reply then
+finishes playing with `ESP_OK`, the turn had no error, the microphone is not
+muted and the client is still subscribed, the session counts the finished turn
+and starts the next run itself: `request_run()` clears the transcript and the
+reply, sends `VoiceAssistantRequest(start=true)`, plays the wake tone and waits
+for the response, exactly as after a wake word. It does not go through
+`return_to_idle()`, so the trigger stays disabled and neither the idle screen
+nor the linger appears between the turns. Each turn is one
+`stavvy_sessions_total` increment, so a reply followed by a question and an
+answer counts three sessions with the outcome `reply`. A follow-up turn in
+which the user says nothing ends with the server's `RUN_END` and returns to
+idle. The flag is reset at every turn start, and there is no cap on how many
+follow-ups can chain.
+
 The wake tone is the Voice PE's own `wake_word_triggered` sound from the
 `home-assistant-voice-pe` repository (CC BY 4.0, (c) 2024 Clayton Charles Tapp,
 cctaudio.com). `main/sounds/regenerate.sh` downloads it and keeps only the two
@@ -530,8 +546,10 @@ counters are `stavvy_wake_words_total`,
 `stavvy_display_recoveries_total` and `stavvy_metrics_push_failures_total`. A
 session is counted exactly once, with the first reason it failed: a normal end
 is `reply`, and a server `ERROR` event followed by a missed deadline stays
-`error` rather than becoming `timeout`. The counters are C11 atomics, so the
-trigger, button, display and session tasks increment them without blocking.
+`error` rather than becoming `timeout`. Every turn of a continued conversation
+is a session of its own, see the voice session section. The counters are C11
+atomics, so the trigger, button, display and session tasks increment them
+without blocking.
 
 The heartbeat task's stack is 6 KB when the push is compiled in, because
 `esp_http_client` and lwIP's `getaddrinfo` run underneath the log line, and 4 KB

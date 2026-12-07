@@ -36,14 +36,15 @@ static const char *TAG = "voice_session";
 #define SESSION_TASK_STACK_BYTES 6144
 #define SESSION_TASK_PRIORITY 5
 
-// Six slots cover the longest burst the client sends (STT_VAD_END, STT_END,
-// TTS_START, TTS_END, RUN_END) plus one voice response or connection change.
+// Seven slots cover the longest burst the client sends (STT_VAD_END, STT_END,
+// INTENT_END, TTS_START, TTS_END, RUN_END) plus one voice response or
+// connection change.
 // KEY presses and client disconnects deliberately do not use the queue: they
 // arrive as task notification bits, so a full queue cannot lose them. Each slot
 // carries a full event value because the API's value buffers are only valid
 // during the callback, and copying in the callback is the only way to keep the
 // text.
-#define SESSION_MESSAGE_QUEUE_LENGTH 6
+#define SESSION_MESSAGE_QUEUE_LENGTH 7
 
 // Callbacks that must never be dropped set these bits on the session task.
 // A queue receive cannot be woken by a notification, so the session also waits
@@ -153,6 +154,8 @@ typedef struct {
     int event_type;
     uint32_t port;
     bool error;
+    // Only meaningful for INTENT_END, where the text stays empty.
+    bool continue_conversation;
     esp_err_t result;
     char text[ESPHOME_API_EVENT_VALUE_MAX_BYTES + 1];
 } session_message;
@@ -179,6 +182,9 @@ static bool session_started;
 // Kept until the next session starts so the screen can keep showing why the
 // last session failed after the state line has gone back to idle.
 static bool session_had_error;
+// Set by INTENT_END when the server says its reply is a question. A reply that
+// plays to the end then starts another run without the wake word.
+static bool continue_conversation;
 // Why the running session will be counted as ending. The first reason wins, so
 // a server ERROR event followed by a missed deadline is still an error rather
 // than a timeout, and return_to_idle() reports it exactly once.
@@ -258,11 +264,12 @@ static void handle_api_voice_event(int event_type, const esphome_api_event_data 
     (void)context;
 
     // Only post what the session acts on. The client sends RUN_START, STT_START
-    // and a pair of INTENT events in every run, and dropping them here keeps
-    // them from taking queue slots away from the stop events.
+    // and INTENT_START in every run, and dropping them here keeps them from
+    // taking queue slots away from the stop events.
     switch (event_type) {
     case ESPHOME_API_EVENT_STT_VAD_END:
     case ESPHOME_API_EVENT_STT_END:
+    case ESPHOME_API_EVENT_INTENT_END:
     case ESPHOME_API_EVENT_TTS_START:
     case ESPHOME_API_EVENT_TTS_END:
     case ESPHOME_API_EVENT_RUN_END:
@@ -283,6 +290,9 @@ static void handle_api_voice_event(int event_type, const esphome_api_event_data 
     case ESPHOME_API_EVENT_TTS_START:
         value = find_event_value(data, data_count, "text");
         break;
+    case ESPHOME_API_EVENT_INTENT_END:
+        value = find_event_value(data, data_count, "continue_conversation");
+        break;
     case ESPHOME_API_EVENT_TTS_END:
         value = find_event_value(data, data_count, "url");
         break;
@@ -295,7 +305,11 @@ static void handle_api_voice_event(int event_type, const esphome_api_event_data 
     default:
         break;
     }
-    if (value != NULL) {
+    if (event_type == ESPHOME_API_EVENT_INTENT_END) {
+        // The server sends "1" or "0". Only "1" continues; a missing value or
+        // anything else ends the conversation as usual.
+        message.continue_conversation = value != NULL && strcmp(value, "1") == 0;
+    } else if (value != NULL) {
         snprintf(message.text, sizeof(message.text), "%s", value);
     }
     post_message(&message);
@@ -415,36 +429,17 @@ static void play_wake_word_tone(void)
     audio_playback_stop();
 }
 
-static void start_session(void)
+// Opens one run of the conversation: the request, the wake tone and the wait
+// for the client's answer. A wake word and a follow-up turn both go through
+// here, so the two start identically. The caller has already disabled the
+// trigger, which stays disabled for the whole conversation.
+static void request_run(const char *started_log)
 {
-    if (state != SESSION_STATE_IDLE) {
-        ESP_LOGW(TAG, "Ignoring a trigger while a session is already running");
-        return;
-    }
-    // Detection is off while muted, so the only way here is the bench trigger.
-    if (muted) {
-        ESP_LOGI(TAG, "Ignoring a trigger while the microphone is muted");
-        return;
-    }
-
-    discard_pending_messages();
-    ending_outcome = METRICS_SESSION_OUTCOME_REPLY;
-
-    if (!esphome_api_voice_assistant_subscribed()) {
-        display_set_transcript("");
-        display_set_reply("");
-        display_set_state(DISPLAY_STATE_NO_SERVER);
-        ESP_LOGW(TAG, "Trigger with no subscribed API client, staying idle");
-        metrics_count_session(METRICS_SESSION_OUTCOME_NO_SERVER);
-        return;
-    }
-
-    // Release the microphone before streaming takes it. The wake word task owns
-    // the capture device until trigger_disable() returns, and both directions
-    // share the one I2S bus.
-    trigger_disable();
-
+    // Every turn starts clean, so the previous turn's request to continue and
+    // its error cannot leak into this one.
+    continue_conversation = false;
     session_had_error = false;
+    ending_outcome = METRICS_SESSION_OUTCOME_REPLY;
     display_set_transcript("");
     display_set_reply("");
 
@@ -463,13 +458,55 @@ static void start_session(void)
     // user to speak into a gap where nothing is captured.
     state = SESSION_STATE_AWAITING_RESPONSE;
     deadline_microseconds = now_microseconds() + SESSION_RESPONSE_TIMEOUT_MICROSECONDS;
-    ESP_LOGI(TAG, "Session started by the wake word; free heap %u bytes",
-             (unsigned)esp_get_free_heap_size());
+    ESP_LOGI(TAG, "%s; free heap %u bytes", started_log, (unsigned)esp_get_free_heap_size());
 
     // Only once the request is out: a tone for a session that never started
     // would tell the user to speak into nothing. The client's answer arrives
     // while this runs and waits in the queue.
     play_wake_word_tone();
+}
+
+// A new run without the wake word, after the server said its reply was a
+// question. Unlike return_to_idle() this keeps the trigger disabled and never
+// shows the idle screen or its linger, so the follow-up reads as part of the
+// same conversation.
+static void start_follow_up_turn(void)
+{
+    // The turn that just ended is a session of its own. It is counted here
+    // rather than by return_to_idle(), which would also give the trigger back.
+    metrics_count_session(ending_outcome);
+    request_run("Follow-up turn started without a wake word");
+}
+
+static void start_session(void)
+{
+    if (state != SESSION_STATE_IDLE) {
+        ESP_LOGW(TAG, "Ignoring a trigger while a session is already running");
+        return;
+    }
+    // Detection is off while muted, so the only way here is the bench trigger.
+    if (muted) {
+        ESP_LOGI(TAG, "Ignoring a trigger while the microphone is muted");
+        return;
+    }
+
+    discard_pending_messages();
+
+    if (!esphome_api_voice_assistant_subscribed()) {
+        display_set_transcript("");
+        display_set_reply("");
+        display_set_state(DISPLAY_STATE_NO_SERVER);
+        ESP_LOGW(TAG, "Trigger with no subscribed API client, staying idle");
+        metrics_count_session(METRICS_SESSION_OUTCOME_NO_SERVER);
+        return;
+    }
+
+    // Release the microphone before streaming takes it. The wake word task owns
+    // the capture device until trigger_disable() returns, and both directions
+    // share the one I2S bus.
+    trigger_disable();
+
+    request_run("Session started by the wake word");
 }
 
 static void handle_voice_response(uint32_t port, bool error)
@@ -538,8 +575,11 @@ static void handle_key_button(void)
     }
 }
 
-static void handle_voice_event(int event_type, const char *text)
+static void handle_voice_event(const session_message *message)
 {
+    const int event_type = message->event_type;
+    const char *text = message->text;
+
     // The client runs its pipeline strictly in order, so every event left over
     // from a cancelled run arrives before the VoiceAssistantResponse to the new
     // request. Ignoring events while waiting for that response (and while
@@ -571,6 +611,12 @@ static void handle_voice_event(int event_type, const char *text)
             display_set_transcript(text);
             ESP_LOGI(TAG, "Transcript: %s", text);
         }
+        break;
+
+    case ESPHOME_API_EVENT_INTENT_END:
+        // Read here and acted on when the reply finishes playing, because the
+        // server decides this before the reply exists.
+        continue_conversation = message->continue_conversation;
         break;
 
     case ESPHOME_API_EVENT_TTS_START:
@@ -668,6 +714,27 @@ static void handle_playback_finished(esp_err_t result)
         session_had_error = true;
         record_ending_outcome(METRICS_SESSION_OUTCOME_ERROR);
         display_set_reply("Could not play the reply.");
+        return_to_idle();
+        return;
+    }
+
+    // KEY presses and disconnects arrive as notification bits, which are only
+    // checked between queue waits, so one from the last moments of playback
+    // can still be pending here. It has to be applied before the follow-up
+    // decision, otherwise the microphone would open for a turn the user had
+    // just muted, or with no client left. A disconnect has then already
+    // returned the session to idle, which is why the state is checked again.
+    handle_notifications();
+    if (state != SESSION_STATE_SPEAKING) {
+        return;
+    }
+
+    // A follow-up needs a turn that ended cleanly, an open microphone and a
+    // server to answer. A KEY press during the reply is only recorded, so the
+    // check comes here and return_to_idle() then applies the mute.
+    if (continue_conversation && !session_had_error && !muted && esphome_api_voice_assistant_subscribed()) {
+        start_follow_up_turn();
+        return;
     }
     return_to_idle();
 }
@@ -805,7 +872,7 @@ static void handle_message(const session_message *message)
         break;
 
     case SESSION_MESSAGE_VOICE_EVENT:
-        handle_voice_event(message->event_type, message->text);
+        handle_voice_event(message);
         break;
 
     case SESSION_MESSAGE_PLAYBACK_FINISHED:

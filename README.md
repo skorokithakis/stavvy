@@ -16,6 +16,8 @@ and it's the voice and face of [Stavrobot](https://github.com/skorokithakis/stav
   device until it hears it.
 - It streams your question to the server, shows the transcript and the reply on the
   screen, and plays the spoken reply.
+- When the reply is a question, it listens for your answer right away, without
+  waiting for the wake word again.
 - When it's idle, it shows a drawn face that breathes, blinks and sometimes looks around.
 - It looks surprised when you pick it up and relieved when you put it down, for no
   practical reason at all.
