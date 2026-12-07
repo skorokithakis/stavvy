@@ -106,7 +106,17 @@ docker run --rm -it -v "$PWD":/project -w /project -u "$(id -u):$(id -g)" -e HOM
 
 ## ESPHome native API server
 
-The firmware runs a plaintext ESPHome native API server on TCP port 6053, limited to the messages `havpe-server` uses for its voice pipeline. The wire protocol lives in `main/proto/esphome_api.proto`, a reduced copy of ESPHome's `api.proto` with identical field numbers.
+The firmware runs a plaintext ESPHome native API server on TCP port 6053, limited to the messages `havpe-server` uses for its voice pipeline and for the volume. The wire protocol lives in `main/proto/esphome_api.proto`, a reduced copy of ESPHome's `api.proto` with identical field numbers.
+
+The device lists one entity, a media player with the fixed key 1, object id
+`speaker` and name `Speaker`. It answers `ListEntitiesRequest` with
+`ListEntitiesMediaPlayerResponse` and then `ListEntitiesDoneResponse`, and
+`SubscribeStatesRequest` with one `MediaPlayerStateResponse`: state idle, muted
+false, and the stored playback volume as a 0.0 to 1.0 fraction. A
+`MediaPlayerCommandRequest` for that key with `has_volume` sets the volume to
+`round(volume * 100)` and sends the state again. Any other key, a command
+without a volume (play, mute and so on) and a malformed message are logged and
+ignored. `has_media_url`, `announcement` and `device_id` are not decoded.
 
 nanopb is used without dynamic allocation. Its runtime is vendored in `components/nanopb` (0.4.9.1, zlib licence). The generated `main/proto/esphome_api.pb.c` and `.pb.h` are committed because the ESP-IDF Docker image has no protobuf toolchain; regenerate them on the host after editing the `.proto`:
 
@@ -114,7 +124,26 @@ nanopb is used without dynamic allocation. Its runtime is vendored in `component
 ./main/proto/regenerate.sh
 ```
 
-The script creates a virtualenv in `$TMPDIR` and installs `nanopb==0.4.9.1` (which bundles protoc), so `python3` is the only host requirement.
+The script creates a virtualenv in `$TMPDIR` and installs `nanopb==0.4.9.1` and
+`grpcio-tools`, whose protobuf compiler the nanopb generator uses. The host
+needs `python3` with `venv`.
+
+## Playback volume
+
+The speaker volume is `esp_codec_dev_set_out_vol()`, 0 to 100, because the
+amplifier has no enable pin and the codec is the only control. `main/audio.c`
+stores the level in NVS (namespace `audio`, key `volume`) and loads it at boot;
+80 is the default and the level it had before the level became adjustable. The
+level is applied at every playback start, so the wake tone, the replies and the
+server's tones all follow it. A stream that is already playing is not touched.
+
+`audio_set_playback_volume()` clamps to 0..100, writes to NVS only when the
+level changes and logs each change. It has one caller, the API task, for
+`MediaPlayerCommandRequest`, and must not be called from more than one task:
+the comparison with the old level and the NVS write that follows it are not
+ordered across concurrent callers, and there is no lock around them. The
+level itself is an atomic byte rather than a field under the audio mutex,
+because a playing write holds that mutex for the whole transfer.
 
 ## Wake word
 

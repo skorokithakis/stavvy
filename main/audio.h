@@ -32,3 +32,16 @@ void audio_capture_stop(void);
 esp_err_t audio_playback_start(uint32_t sample_rate_hz, uint8_t channel_count);
 esp_err_t audio_playback_write(const int16_t *samples, size_t sample_count);
 void audio_playback_stop(void);
+
+// The playback volume, 0 to 100 on the codec's own scale
+// (esp_codec_dev_set_out_vol). The default is 80 and the level is stored in
+// NVS, so it survives a restart. audio_playback_start() applies it every time
+// a stream opens, so a change is heard from the next wake tone, reply or
+// server tone onwards; a stream that is already open is left alone.
+// audio_set_playback_volume() clamps to 0..100. It must be called from one
+// task only, which is the API task: the level is not protected by the audio
+// mutex, and the exchange that compares the new level with the old one and
+// the NVS write that follows it are not ordered across concurrent callers.
+// Calling it while the player task is playing is fine.
+int audio_get_playback_volume(void);
+void audio_set_playback_volume(int percent);

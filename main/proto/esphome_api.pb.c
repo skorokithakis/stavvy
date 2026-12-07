@@ -39,6 +39,15 @@ PB_BIND(ListEntitiesDoneResponse, ListEntitiesDoneResponse, AUTO)
 PB_BIND(SubscribeStatesRequest, SubscribeStatesRequest, AUTO)
 
 
+PB_BIND(ListEntitiesMediaPlayerResponse, ListEntitiesMediaPlayerResponse, AUTO)
+
+
+PB_BIND(MediaPlayerStateResponse, MediaPlayerStateResponse, AUTO)
+
+
+PB_BIND(MediaPlayerCommandRequest, MediaPlayerCommandRequest, AUTO)
+
+
 PB_BIND(SubscribeVoiceAssistantRequest, SubscribeVoiceAssistantRequest, AUTO)
 
 
@@ -58,6 +67,10 @@ PB_BIND(VoiceAssistantEventResponse, VoiceAssistantEventResponse, AUTO)
 
 
 PB_BIND(VoiceAssistantAudio, VoiceAssistantAudio, 2)
+
+
+
+
 
 
 

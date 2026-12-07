@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "audio.h"
 #include "esphome_api.pb.h"
 #include "pb_decode.h"
 #include "pb_encode.h"
@@ -43,6 +45,9 @@ enum {
     MESSAGE_TYPE_LIST_ENTITIES_REQUEST = 11,
     MESSAGE_TYPE_LIST_ENTITIES_DONE_RESPONSE = 19,
     MESSAGE_TYPE_SUBSCRIBE_STATES_REQUEST = 20,
+    MESSAGE_TYPE_LIST_ENTITIES_MEDIA_PLAYER_RESPONSE = 63,
+    MESSAGE_TYPE_MEDIA_PLAYER_STATE_RESPONSE = 64,
+    MESSAGE_TYPE_MEDIA_PLAYER_COMMAND_REQUEST = 65,
     MESSAGE_TYPE_SUBSCRIBE_VOICE_ASSISTANT_REQUEST = 89,
     MESSAGE_TYPE_VOICE_ASSISTANT_REQUEST = 90,
     MESSAGE_TYPE_VOICE_ASSISTANT_RESPONSE = 91,
@@ -66,6 +71,14 @@ enum {
 #define SERVER_INFO "stavvy"
 #define DEVICE_NAME "Stavvy"
 #define DEVICE_MODEL "ESP32-C6-Touch-AMOLED-2.16"
+
+// The device's one entity: a media player that stands for the speaker volume,
+// so havpe-server can change it with MediaPlayerCommandRequest. ESPHome derives
+// keys from entity names; a constant is enough here because the key only has
+// to be the same in the entity list, the state and the command.
+#define MEDIA_PLAYER_KEY 1u
+#define MEDIA_PLAYER_OBJECT_ID "speaker"
+#define MEDIA_PLAYER_NAME "Speaker"
 
 // The largest message we encode is VoiceAssistantAudio at 2053 bytes. The
 // receive side is much larger because a voice event carries the LLM reply and
@@ -564,6 +577,63 @@ static void handle_voice_assistant_event_response(const uint8_t *body, size_t bo
     }
 }
 
+static void send_media_player_entity(void)
+{
+    ListEntitiesMediaPlayerResponse entity = ListEntitiesMediaPlayerResponse_init_zero;
+    entity.key = MEDIA_PLAYER_KEY;
+    copy_string(entity.object_id, sizeof(entity.object_id), MEDIA_PLAYER_OBJECT_ID);
+    copy_string(entity.name, sizeof(entity.name), MEDIA_PLAYER_NAME);
+    send_message(MESSAGE_TYPE_LIST_ENTITIES_MEDIA_PLAYER_RESPONSE, ListEntitiesMediaPlayerResponse_fields, &entity);
+}
+
+// The protocol's volume is 0.0 to 1.0, so the stored level goes out as a
+// fraction. The state is always idle: the speaker only plays tones and replies,
+// and the firmware does not report those as playback.
+static void send_media_player_state(void)
+{
+    MediaPlayerStateResponse state = MediaPlayerStateResponse_init_zero;
+    state.key = MEDIA_PLAYER_KEY;
+    state.state = MediaPlayerState_MEDIA_PLAYER_STATE_IDLE;
+    state.volume = (float)audio_get_playback_volume() / 100.0f;
+    send_message(MESSAGE_TYPE_MEDIA_PLAYER_STATE_RESPONSE, MediaPlayerStateResponse_fields, &state);
+}
+
+static void handle_media_player_command(const uint8_t *body, size_t body_size)
+{
+    MediaPlayerCommandRequest request = MediaPlayerCommandRequest_init_zero;
+    pb_istream_t stream = pb_istream_from_buffer(body, body_size);
+    if (!pb_decode(&stream, MediaPlayerCommandRequest_fields, &request)) {
+        ESP_LOGW(TAG, "Ignoring malformed MediaPlayerCommandRequest: %s", PB_GET_ERROR(&stream));
+        return;
+    }
+    if (request.key != MEDIA_PLAYER_KEY) {
+        ESP_LOGW(TAG, "Ignoring a media player command for key %u", (unsigned)request.key);
+        return;
+    }
+    // Only a volume can be acted on. Play, pause, mute and the rest mean
+    // nothing here, and media_url and announcement are not decoded at all.
+    if (!request.has_volume) {
+        ESP_LOGW(TAG, "Ignoring a media player command without a volume (command %d)",
+                 request.has_command ? (int)request.command : -1);
+        return;
+    }
+
+    // The float-to-int conversion of a value that is not finite is undefined,
+    // and it happens before audio_set_playback_volume() could clamp, so such
+    // a volume is refused here rather than clamped.
+    if (!isfinite(request.volume)) {
+        ESP_LOGW(TAG, "Ignoring a media player volume that is not finite");
+        return;
+    }
+
+    // Rounding rather than truncating: a level that came from a whole percent
+    // does not survive the float division and multiplication exactly. The
+    // level is clamped first, because the server may send one outside 0..1.
+    const int percent = (int)roundf(fminf(fmaxf(request.volume, 0.0f), 1.0f) * 100.0f);
+    audio_set_playback_volume(percent);
+    send_media_player_state();
+}
+
 static void handle_message(uint32_t message_type, const uint8_t *body, size_t body_size)
 {
     switch (message_type) {
@@ -574,12 +644,16 @@ static void handle_message(uint32_t message_type, const uint8_t *body, size_t bo
         send_device_info_response();
         break;
     case MESSAGE_TYPE_LIST_ENTITIES_REQUEST: {
-        // The device has no entities; the client only waits for the done marker.
+        send_media_player_entity();
         ListEntitiesDoneResponse done = ListEntitiesDoneResponse_init_zero;
         send_message(MESSAGE_TYPE_LIST_ENTITIES_DONE_RESPONSE, ListEntitiesDoneResponse_fields, &done);
         break;
     }
     case MESSAGE_TYPE_SUBSCRIBE_STATES_REQUEST:
+        send_media_player_state();
+        break;
+    case MESSAGE_TYPE_MEDIA_PLAYER_COMMAND_REQUEST:
+        handle_media_player_command(body, body_size);
         break;
     case MESSAGE_TYPE_SUBSCRIBE_VOICE_ASSISTANT_REQUEST:
         handle_subscribe_voice_assistant(body, body_size);

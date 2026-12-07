@@ -10,6 +10,35 @@
 #endif
 
 /* Enum definitions */
+/* Field numbers and enum values are copied from ESPHome's api.proto. Only the
+ fields this firmware uses are kept; the others are skipped on decode. */
+typedef enum _MediaPlayerState {
+    MediaPlayerState_MEDIA_PLAYER_STATE_NONE = 0,
+    MediaPlayerState_MEDIA_PLAYER_STATE_IDLE = 1,
+    MediaPlayerState_MEDIA_PLAYER_STATE_PLAYING = 2,
+    MediaPlayerState_MEDIA_PLAYER_STATE_PAUSED = 3,
+    MediaPlayerState_MEDIA_PLAYER_STATE_ANNOUNCING = 4,
+    MediaPlayerState_MEDIA_PLAYER_STATE_OFF = 5,
+    MediaPlayerState_MEDIA_PLAYER_STATE_ON = 6
+} MediaPlayerState;
+
+typedef enum _MediaPlayerCommand {
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_PLAY = 0,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_PAUSE = 1,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_STOP = 2,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_MUTE = 3,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_UNMUTE = 4,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_TOGGLE = 5,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_VOLUME_UP = 6,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_VOLUME_DOWN = 7,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_ENQUEUE = 8,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_REPEAT_ONE = 9,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_REPEAT_OFF = 10,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_CLEAR_PLAYLIST = 11,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_TURN_ON = 12,
+    MediaPlayerCommand_MEDIA_PLAYER_COMMAND_TURN_OFF = 13
+} MediaPlayerCommand;
+
 typedef enum _VoiceAssistantEvent {
     VoiceAssistantEvent_VOICE_ASSISTANT_ERROR = 0,
     VoiceAssistantEvent_VOICE_ASSISTANT_RUN_START = 1,
@@ -84,6 +113,27 @@ typedef struct _SubscribeStatesRequest {
     char dummy_field;
 } SubscribeStatesRequest;
 
+typedef struct _ListEntitiesMediaPlayerResponse {
+    char object_id[33];
+    uint32_t key;
+    char name[33];
+} ListEntitiesMediaPlayerResponse;
+
+typedef struct _MediaPlayerStateResponse {
+    uint32_t key;
+    MediaPlayerState state;
+    float volume;
+    bool muted;
+} MediaPlayerStateResponse;
+
+typedef struct _MediaPlayerCommandRequest {
+    uint32_t key;
+    bool has_command;
+    MediaPlayerCommand command;
+    bool has_volume;
+    float volume;
+} MediaPlayerCommandRequest;
+
 typedef struct _SubscribeVoiceAssistantRequest {
     bool subscribe;
     uint32_t flags;
@@ -136,6 +186,14 @@ extern "C" {
 #endif
 
 /* Helper constants for enums */
+#define _MediaPlayerState_MIN MediaPlayerState_MEDIA_PLAYER_STATE_NONE
+#define _MediaPlayerState_MAX MediaPlayerState_MEDIA_PLAYER_STATE_ON
+#define _MediaPlayerState_ARRAYSIZE ((MediaPlayerState)(MediaPlayerState_MEDIA_PLAYER_STATE_ON+1))
+
+#define _MediaPlayerCommand_MIN MediaPlayerCommand_MEDIA_PLAYER_COMMAND_PLAY
+#define _MediaPlayerCommand_MAX MediaPlayerCommand_MEDIA_PLAYER_COMMAND_TURN_OFF
+#define _MediaPlayerCommand_ARRAYSIZE ((MediaPlayerCommand)(MediaPlayerCommand_MEDIA_PLAYER_COMMAND_TURN_OFF+1))
+
 #define _VoiceAssistantEvent_MIN VoiceAssistantEvent_VOICE_ASSISTANT_ERROR
 #define _VoiceAssistantEvent_MAX VoiceAssistantEvent_VOICE_ASSISTANT_INTENT_PROGRESS
 #define _VoiceAssistantEvent_ARRAYSIZE ((VoiceAssistantEvent)(VoiceAssistantEvent_VOICE_ASSISTANT_INTENT_PROGRESS+1))
@@ -150,6 +208,11 @@ extern "C" {
 
 
 
+
+
+#define MediaPlayerStateResponse_state_ENUMTYPE MediaPlayerState
+
+#define MediaPlayerCommandRequest_command_ENUMTYPE MediaPlayerCommand
 
 
 
@@ -172,6 +235,9 @@ extern "C" {
 #define ListEntitiesRequest_init_default         {0}
 #define ListEntitiesDoneResponse_init_default    {0}
 #define SubscribeStatesRequest_init_default      {0}
+#define ListEntitiesMediaPlayerResponse_init_default {"", 0, ""}
+#define MediaPlayerStateResponse_init_default    {0, _MediaPlayerState_MIN, 0, 0}
+#define MediaPlayerCommandRequest_init_default   {0, 0, _MediaPlayerCommand_MIN, 0, 0}
 #define SubscribeVoiceAssistantRequest_init_default {0, 0}
 #define VoiceAssistantAudioSettings_init_default {0, 0, 0}
 #define VoiceAssistantRequest_init_default       {0, "", 0, false, VoiceAssistantAudioSettings_init_default, ""}
@@ -190,6 +256,9 @@ extern "C" {
 #define ListEntitiesRequest_init_zero            {0}
 #define ListEntitiesDoneResponse_init_zero       {0}
 #define SubscribeStatesRequest_init_zero         {0}
+#define ListEntitiesMediaPlayerResponse_init_zero {"", 0, ""}
+#define MediaPlayerStateResponse_init_zero       {0, _MediaPlayerState_MIN, 0, 0}
+#define MediaPlayerCommandRequest_init_zero      {0, 0, _MediaPlayerCommand_MIN, 0, 0}
 #define SubscribeVoiceAssistantRequest_init_zero {0, 0}
 #define VoiceAssistantAudioSettings_init_zero    {0, 0, 0}
 #define VoiceAssistantRequest_init_zero          {0, "", 0, false, VoiceAssistantAudioSettings_init_zero, ""}
@@ -212,6 +281,18 @@ extern "C" {
 #define DeviceInfoResponse_esphome_version_tag   4
 #define DeviceInfoResponse_model_tag             6
 #define DeviceInfoResponse_voice_assistant_feature_flags_tag 17
+#define ListEntitiesMediaPlayerResponse_object_id_tag 1
+#define ListEntitiesMediaPlayerResponse_key_tag  2
+#define ListEntitiesMediaPlayerResponse_name_tag 3
+#define MediaPlayerStateResponse_key_tag         1
+#define MediaPlayerStateResponse_state_tag       2
+#define MediaPlayerStateResponse_volume_tag      3
+#define MediaPlayerStateResponse_muted_tag       4
+#define MediaPlayerCommandRequest_key_tag        1
+#define MediaPlayerCommandRequest_has_command_tag 2
+#define MediaPlayerCommandRequest_command_tag    3
+#define MediaPlayerCommandRequest_has_volume_tag 4
+#define MediaPlayerCommandRequest_volume_tag     5
 #define SubscribeVoiceAssistantRequest_subscribe_tag 1
 #define SubscribeVoiceAssistantRequest_flags_tag 2
 #define VoiceAssistantAudioSettings_noise_suppression_level_tag 1
@@ -297,6 +378,30 @@ X(a, STATIC,   SINGULAR, UINT32,   voice_assistant_feature_flags,  17)
 #define SubscribeStatesRequest_CALLBACK NULL
 #define SubscribeStatesRequest_DEFAULT NULL
 
+#define ListEntitiesMediaPlayerResponse_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, STRING,   object_id,         1) \
+X(a, STATIC,   SINGULAR, FIXED32,  key,               2) \
+X(a, STATIC,   SINGULAR, STRING,   name,              3)
+#define ListEntitiesMediaPlayerResponse_CALLBACK NULL
+#define ListEntitiesMediaPlayerResponse_DEFAULT NULL
+
+#define MediaPlayerStateResponse_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, FIXED32,  key,               1) \
+X(a, STATIC,   SINGULAR, UENUM,    state,             2) \
+X(a, STATIC,   SINGULAR, FLOAT,    volume,            3) \
+X(a, STATIC,   SINGULAR, BOOL,     muted,             4)
+#define MediaPlayerStateResponse_CALLBACK NULL
+#define MediaPlayerStateResponse_DEFAULT NULL
+
+#define MediaPlayerCommandRequest_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, FIXED32,  key,               1) \
+X(a, STATIC,   SINGULAR, BOOL,     has_command,       2) \
+X(a, STATIC,   SINGULAR, UENUM,    command,           3) \
+X(a, STATIC,   SINGULAR, BOOL,     has_volume,        4) \
+X(a, STATIC,   SINGULAR, FLOAT,    volume,            5)
+#define MediaPlayerCommandRequest_CALLBACK NULL
+#define MediaPlayerCommandRequest_DEFAULT NULL
+
 #define SubscribeVoiceAssistantRequest_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, BOOL,     subscribe,         1) \
 X(a, STATIC,   SINGULAR, UINT32,   flags,             2)
@@ -356,6 +461,9 @@ extern const pb_msgdesc_t DeviceInfoResponse_msg;
 extern const pb_msgdesc_t ListEntitiesRequest_msg;
 extern const pb_msgdesc_t ListEntitiesDoneResponse_msg;
 extern const pb_msgdesc_t SubscribeStatesRequest_msg;
+extern const pb_msgdesc_t ListEntitiesMediaPlayerResponse_msg;
+extern const pb_msgdesc_t MediaPlayerStateResponse_msg;
+extern const pb_msgdesc_t MediaPlayerCommandRequest_msg;
 extern const pb_msgdesc_t SubscribeVoiceAssistantRequest_msg;
 extern const pb_msgdesc_t VoiceAssistantAudioSettings_msg;
 extern const pb_msgdesc_t VoiceAssistantRequest_msg;
@@ -376,6 +484,9 @@ extern const pb_msgdesc_t VoiceAssistantAudio_msg;
 #define ListEntitiesRequest_fields &ListEntitiesRequest_msg
 #define ListEntitiesDoneResponse_fields &ListEntitiesDoneResponse_msg
 #define SubscribeStatesRequest_fields &SubscribeStatesRequest_msg
+#define ListEntitiesMediaPlayerResponse_fields &ListEntitiesMediaPlayerResponse_msg
+#define MediaPlayerStateResponse_fields &MediaPlayerStateResponse_msg
+#define MediaPlayerCommandRequest_fields &MediaPlayerCommandRequest_msg
 #define SubscribeVoiceAssistantRequest_fields &SubscribeVoiceAssistantRequest_msg
 #define VoiceAssistantAudioSettings_fields &VoiceAssistantAudioSettings_msg
 #define VoiceAssistantRequest_fields &VoiceAssistantRequest_msg
@@ -395,7 +506,10 @@ extern const pb_msgdesc_t VoiceAssistantAudio_msg;
 #define HelloRequest_size                        78
 #define HelloResponse_size                       144
 #define ListEntitiesDoneResponse_size            0
+#define ListEntitiesMediaPlayerResponse_size     73
 #define ListEntitiesRequest_size                 0
+#define MediaPlayerCommandRequest_size           16
+#define MediaPlayerStateResponse_size            14
 #define PingRequest_size                         0
 #define PingResponse_size                        0
 #define SubscribeStatesRequest_size              0

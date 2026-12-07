@@ -18,6 +18,7 @@ and it's the voice and face of [Stavrobot](https://github.com/skorokithakis/stav
   screen, and plays the spoken reply.
 - When the reply is a question, it listens for your answer right away, without
   waiting for the wake word again.
+- havpe-server can set the speaker volume, and Stavvy remembers it.
 - When it's idle, it shows a drawn face that breathes, blinks and sometimes looks around.
 - It looks surprised when you pick it up and relieved when you put it down, for no
   practical reason at all.

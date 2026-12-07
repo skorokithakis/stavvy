@@ -1,5 +1,6 @@
 #include "audio.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -11,6 +12,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "nvs.h"
 
 #include "board_i2c.h"
 
@@ -33,10 +35,14 @@ static const char *TAG = "audio";
 #define AUDIO_CAPTURE_TDM_SLOT_COUNT 4
 #define AUDIO_CAPTURE_MIC_CHANNEL 0
 
-// The amplifier on this board has no enable pin, so this is the only volume
-// control there is. 80 % is loud enough to check audio without driving the
-// small speaker into distortion.
-#define AUDIO_PLAYBACK_VOLUME_PERCENT 80
+// The amplifier on this board has no enable pin, so the codec's own output
+// volume is the only volume control there is. 80 % is loud enough to check
+// audio without driving the small speaker into distortion, which is why it is
+// the default; havpe-server can change it over the API.
+#define AUDIO_PLAYBACK_DEFAULT_VOLUME_PERCENT 80
+
+#define AUDIO_PLAYBACK_VOLUME_NVS_NAMESPACE "audio"
+#define AUDIO_PLAYBACK_VOLUME_NVS_KEY "volume"
 
 // The ES7210 gain is in 0.5 dB steps up to 37.5 dB; 30 dB is what Waveshare's
 // XiaoZhi firmware uses on this board, so normal speech lands in the useful
@@ -47,6 +53,10 @@ static esp_codec_dev_handle_t capture_device;
 static esp_codec_dev_handle_t playback_device;
 static bool capture_running;
 static bool playback_running;
+// The level the codec is set to whenever a playback starts. It is atomic
+// rather than guarded by audio_mutex: the API task changes it while the player
+// task may be inside a write, which holds that mutex for the transfer.
+static _Atomic uint8_t playback_volume_percent;
 
 // Guards the running flags and the bus re-clocking that a direction change
 // performs. Both come from different tasks (the wake word task reads, the reply
@@ -188,10 +198,48 @@ static void init_codecs(i2s_chan_handle_t playback_channel, i2s_chan_handle_t ca
     ESP_ERROR_CHECK(capture_device != NULL ? ESP_OK : ESP_FAIL);
 }
 
+// The pattern is the display brightness: a missing namespace or key is a first
+// boot, any other NVS failure aborts, and the value is only written when it
+// changes.
+static uint8_t load_playback_volume(void)
+{
+    nvs_handle_t handle;
+    esp_err_t result = nvs_open(AUDIO_PLAYBACK_VOLUME_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (result == ESP_ERR_NVS_NOT_FOUND) {
+        return AUDIO_PLAYBACK_DEFAULT_VOLUME_PERCENT;
+    }
+    ESP_ERROR_CHECK(result);
+
+    uint8_t stored = 0;
+    result = nvs_get_u8(handle, AUDIO_PLAYBACK_VOLUME_NVS_KEY, &stored);
+    nvs_close(handle);
+    if (result == ESP_ERR_NVS_NOT_FOUND) {
+        return AUDIO_PLAYBACK_DEFAULT_VOLUME_PERCENT;
+    }
+    ESP_ERROR_CHECK(result);
+    if (stored > 100) {
+        ESP_LOGW(TAG, "Stored playback volume %u%% is out of range", (unsigned)stored);
+        return AUDIO_PLAYBACK_DEFAULT_VOLUME_PERCENT;
+    }
+    return stored;
+}
+
+static void store_playback_volume(uint8_t percent)
+{
+    nvs_handle_t handle;
+    ESP_ERROR_CHECK(nvs_open(AUDIO_PLAYBACK_VOLUME_NVS_NAMESPACE, NVS_READWRITE, &handle));
+    ESP_ERROR_CHECK(nvs_set_u8(handle, AUDIO_PLAYBACK_VOLUME_NVS_KEY, percent));
+    ESP_ERROR_CHECK(nvs_commit(handle));
+    nvs_close(handle);
+}
+
 void audio_init(void)
 {
     audio_mutex = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(audio_mutex != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+
+    playback_volume_percent = load_playback_volume();
+    ESP_LOGI(TAG, "Playback volume %u%%", (unsigned)playback_volume_percent);
 
     i2s_chan_handle_t playback_channel;
     i2s_chan_handle_t capture_channel;
@@ -314,7 +362,7 @@ esp_err_t audio_playback_start(uint32_t sample_rate_hz, uint8_t channel_count)
                  channel_count, open_result);
         return ESP_FAIL;
     }
-    const int volume_result = esp_codec_dev_set_out_vol(playback_device, AUDIO_PLAYBACK_VOLUME_PERCENT);
+    const int volume_result = esp_codec_dev_set_out_vol(playback_device, atomic_load(&playback_volume_percent));
     if (volume_result != ESP_CODEC_DEV_OK) {
         ESP_LOGE(TAG, "Could not set the playback volume (0x%x)", volume_result);
     }
@@ -349,4 +397,20 @@ void audio_playback_stop(void)
     lock_audio();
     stop_playback_locked();
     unlock_audio();
+}
+
+int audio_get_playback_volume(void)
+{
+    return atomic_load(&playback_volume_percent);
+}
+
+void audio_set_playback_volume(int percent)
+{
+    // A uint8_t cannot hold an out-of-range int, so the clamp comes first.
+    const uint8_t clamped = percent < 0 ? 0 : (percent > 100 ? 100 : (uint8_t)percent);
+    if (atomic_exchange(&playback_volume_percent, clamped) == clamped) {
+        return;
+    }
+    store_playback_volume(clamped);
+    ESP_LOGI(TAG, "Playback volume set to %u%%", (unsigned)clamped);
 }
