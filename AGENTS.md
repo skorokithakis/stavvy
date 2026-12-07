@@ -104,6 +104,25 @@ docker run --rm -it -v "$PWD":/project -w /project -u "$(id -u):$(id -g)" -e HOM
     espressif/idf:v5.5.3 idf.py menuconfig
 ```
 
+### Building inside the Symphony sandbox
+
+Symphony runs agents in a bwrap sandbox that hides the Docker socket, so the
+commands above fail there. Rootless Podman works instead, through a wrapper in
+`~/.local/share/stavvy-podman/` (outside this repository; its `README.txt`
+explains why each setting is needed). The image is already pulled there.
+
+```sh
+~/.local/share/stavvy-podman/run.sh run --rm -v /sys:/sys:ro,rbind \
+    -v /dev/pts:/dev/pts:rbind -v "$PWD":/project -w /project -e HOME=/tmp \
+    docker.io/espressif/idf:v5.5.3 idf.py build
+```
+
+Inside the container you are root, which is your own user on the host, so do
+not pass `-u`. Every container needs the `/sys` and `/dev/pts` binds. The
+sandbox has no `/dev/ttyACM0`, so flashing is done on the host. Do not switch
+the storage driver to `vfs`: it copies every layer and filled the disk with
+the IDF image.
+
 ## ESPHome native API server
 
 The firmware runs a plaintext ESPHome native API server on TCP port 6053, limited to the messages `havpe-server` uses for its voice pipeline and for the volume. The wire protocol lives in `main/proto/esphome_api.proto`, a reduced copy of ESPHome's `api.proto` with identical field numbers.
