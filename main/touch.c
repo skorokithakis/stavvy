@@ -12,6 +12,7 @@
 
 #include "board_i2c.h"
 #include "display.h"
+#include "voice_session.h"
 
 static const char *TAG = "touch";
 
@@ -172,9 +173,14 @@ static void touch_task(void *argument)
 
             const uint8_t points = touch_report_points(data);
             if (points > 0 && !was_touched) {
-                ESP_LOGI(TAG, "Touch detected (%u point%s), requesting display recovery", points,
-                         points == 1 ? "" : "s");
-                display_request_recovery();
+                if (voice_session_handle_tap()) {
+                    ESP_LOGI(TAG, "Touch detected (%u point%s), interrupting the reply", points,
+                             points == 1 ? "" : "s");
+                } else {
+                    ESP_LOGI(TAG, "Touch detected (%u point%s), requesting display recovery", points,
+                             points == 1 ? "" : "s");
+                    display_request_recovery();
+                }
             }
             was_touched = points > 0;
         }

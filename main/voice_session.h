@@ -32,6 +32,11 @@ void voice_session_handle_wake_word(void);
 // merged into one toggle.
 void voice_session_handle_key_button(void);
 
+// Touch callback. While the session is SPEAKING it sets the tap notification bit
+// on the session task and returns true, so the caller leaves the display alone.
+// In every other state nothing is queued and it returns false.
+bool voice_session_handle_tap(void);
+
 // The session state and mute flag, for the diagnostics heartbeat. Both are
 // written only by the session task and read atomically here.
 const char *voice_session_state_name(void);

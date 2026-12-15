@@ -52,6 +52,7 @@ static const char *TAG = "voice_session";
 #define SESSION_NOTIFICATION_KEY_BUTTON (1u << 0)
 #define SESSION_NOTIFICATION_CLIENT_DISCONNECTED (1u << 1)
 #define SESSION_NOTIFICATION_STARTUP (1u << 2)
+#define SESSION_NOTIFICATION_TAP (1u << 3)
 
 // The KEY press count lives outside the notification bit because a bit is only
 // a flag: two quick presses between wakes would otherwise collapse into one
@@ -687,6 +688,37 @@ static void handle_voice_event(const session_message *message)
     }
 }
 
+// A tap during the reply ends the current turn and starts a new listening turn
+// without the wake word. It ignores continue_conversation and session_had_error:
+// the user asked to speak again, so it always starts a new run while the
+// microphone is available and a client is subscribed.
+static void handle_tap(void)
+{
+    if (state != SESSION_STATE_SPEAKING) {
+        ESP_LOGI(TAG, "Ignoring a tap while not speaking");
+        return;
+    }
+
+    ESP_LOGI(TAG, "Tap during the reply, interrupting playback");
+    record_ending_outcome(METRICS_SESSION_OUTCOME_INTERRUPTED);
+    player_stop();
+
+    // player_stop() can block for a stalled HTTP read, so a KEY press or a
+    // disconnect may have arrived meanwhile. Apply them before choosing the next
+    // turn, as handle_playback_finished() does, so a muted microphone or a gone
+    // client is respected. A disconnect has then already returned to idle.
+    handle_notifications();
+    if (state != SESSION_STATE_SPEAKING) {
+        return;
+    }
+
+    if (!muted && esphome_api_voice_assistant_subscribed()) {
+        start_follow_up_turn();
+    } else {
+        return_to_idle();
+    }
+}
+
 static void handle_client_disconnected(void)
 {
     if (state == SESSION_STATE_IDLE) {
@@ -916,6 +948,9 @@ static void handle_notifications(void)
             handle_key_button();
         }
     }
+    if ((notifications & SESSION_NOTIFICATION_TAP) != 0) {
+        handle_tap();
+    }
 }
 
 static void session_task(void *argument)
@@ -991,6 +1026,15 @@ void voice_session_handle_key_button(void)
     metrics_count_key_press();
     atomic_fetch_add(&key_press_count, 1);
     xTaskNotify(session_task_handle, SESSION_NOTIFICATION_KEY_BUTTON, eSetBits);
+}
+
+bool voice_session_handle_tap(void)
+{
+    if (atomic_load(&state) != SESSION_STATE_SPEAKING) {
+        return false;
+    }
+    xTaskNotify(session_task_handle, SESSION_NOTIFICATION_TAP, eSetBits);
+    return true;
 }
 
 const char *voice_session_state_name(void)

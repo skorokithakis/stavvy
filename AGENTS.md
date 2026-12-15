@@ -483,6 +483,16 @@ the firmware runs as before. The callback must not block; that is why
 `display_set_moving()` only takes LVGL's lock and updates state.
 
 
+## Touch
+
+`main/touch.c` treats the first touch frame with a point as a new touch. On a
+new touch it calls `voice_session_handle_tap()`, which sets a notification bit
+and returns true only while the session is SPEAKING; in every other state it
+returns false. The touch task then calls `display_request_recovery()` as before,
+which is still how a touch in idle, listening, thinking, muted or an error
+screen recovers the panel. The touch task never stops the player or changes the
+session state itself.
+
 ## Voice session
 
 `main/voice_session.c` connects the trigger, the API server, the microphone and
@@ -527,6 +537,19 @@ answer counts three sessions with the outcome `reply`. A follow-up turn in
 which the user says nothing ends with the server's `RUN_END` and returns to
 idle. The flag is reset at every turn start, and there is no cap on how many
 follow-ups can chain.
+
+A tap on the screen while the session is SPEAKING interrupts the reply. The
+session task records the turn as `interrupted`, stops the player with
+`player_stop()` and, if the microphone is unmuted and the API client is still
+subscribed, starts a new listening turn with `start_follow_up_turn()` as if the
+server had asked to continue. Otherwise `return_to_idle()` ends the session and
+applies any pending mute. The tap ignores `continue_conversation` and
+`session_had_error`: it always starts a new run when it can. A tap whose
+notification arrives after the session has left SPEAKING is logged and ignored,
+and a tap in any other state is not treated as an interrupt. A tap that lands as
+playback finishes is handled through `handle_playback_finished()`, which calls
+`handle_notifications()` before choosing its own follow-up and then re-checks
+the state, so only one new run starts.
 
 The wake tone is the Voice PE's own `wake_word_triggered` sound from the
 `home-assistant-voice-pe` repository (CC BY 4.0, (c) 2024 Clayton Charles Tapp,
@@ -590,14 +613,15 @@ names. The three power values come from the heartbeat's single
 `board_power_read_status()` reading, the same reading the log line reports. The
 counters are `stavvy_wake_words_total`,
 `stavvy_sessions_total{outcome="..."}` with `reply`, `no_server`, `error`,
-`timeout` and `disconnected`, `stavvy_key_presses_total`,
+`timeout`, `disconnected` and `interrupted`, `stavvy_key_presses_total`,
 `stavvy_display_recoveries_total` and `stavvy_metrics_push_failures_total`. A
-session is counted exactly once, with the first reason it failed: a normal end
-is `reply`, and a server `ERROR` event followed by a missed deadline stays
-`error` rather than becoming `timeout`. Every turn of a continued conversation
-is a session of its own, see the voice session section. The counters are C11
-atomics, so the trigger, button, display and session tasks increment them
-without blocking.
+session is counted exactly once, with the first outcome it recorded: a normal
+end is `reply`, a server `ERROR` event followed by a missed deadline stays
+`error` rather than becoming `timeout`, and an error or timeout before a tap on
+the reply likewise stays as the first outcome. Every turn of a continued
+conversation is a session of its own, see the voice session section. The
+counters are C11 atomics, so the trigger, button, display and session tasks
+increment them without blocking.
 
 The heartbeat task's stack is 6 KB when the push is compiled in, because
 `esp_http_client` and lwIP's `getaddrinfo` run underneath the log line, and 4 KB

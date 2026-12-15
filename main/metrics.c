@@ -169,6 +169,8 @@ static const char *session_outcome_label(metrics_session_outcome outcome)
         return "timeout";
     case METRICS_SESSION_OUTCOME_DISCONNECTED:
         return "disconnected";
+    case METRICS_SESSION_OUTCOME_INTERRUPTED:
+        return "interrupted";
     case METRICS_SESSION_OUTCOME_COUNT:
         break;
     }

@@ -21,6 +21,8 @@ typedef enum {
     METRICS_SESSION_OUTCOME_TIMEOUT,
     // The API client disconnected in the middle of a session.
     METRICS_SESSION_OUTCOME_DISCONNECTED,
+    // The user tapped the screen while a reply was playing.
+    METRICS_SESSION_OUTCOME_INTERRUPTED,
     METRICS_SESSION_OUTCOME_COUNT,
 } metrics_session_outcome;
 
