@@ -97,6 +97,27 @@ docker run --rm -it --device=/dev/ttyACM0 --group-add dialout -v "$PWD":/project
     idf.py -p /dev/ttyACM0 flash monitor
 ```
 
+If `idf.py flash` fails while it connects with `The chip stopped responding`,
+call esptool directly from `build/` with more connect attempts. On 2026-12-16
+`idf.py flash` failed eight times in a row this way, and this worked on the
+first try. The cause is not known; it may only have been luck. Run `idf.py
+build` first, because this command does not build:
+
+```sh
+docker run --rm --device=/dev/ttyACM0 -v "$PWD":/project -w /project/build -u "$(id -u):$(id -g)" \
+    -e HOME=/tmp espressif/idf:v5.5.3 esptool.py --chip esp32c6 -p /dev/ttyACM0 \
+    --connect-attempts 10 --before default_reset --after hard_reset write_flash @flash_args
+```
+
+Do not read the console with `cat /dev/ttyACM0` or another tool that opens the
+port with DTR and RTS set. On 2026-12-16 this printed nothing for 65 seconds
+while pyserial with both lines cleared showed the normal log, so the board
+looked hung when it was not. The probable cause is that the USB-Serial-JTAG
+port holds the chip in reset with these line states, but this is not proven.
+`idf.py monitor` handles the lines correctly. To read the log without a
+terminal, open the port with pyserial and set `dtr = False` and `rts = False`
+before `open()`.
+
 Wi-Fi credentials are set at build time. `menuconfig` writes them to the git-ignored `sdkconfig`, so they never enter the repository:
 
 ```sh
